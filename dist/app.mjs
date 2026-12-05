@@ -6,8 +6,9 @@ let today = dateKey(), records = {}, demo = false, demoRecords = {}, view = 'hom
 let storageWarning = ''; let profiles=[], activePerson='0', roomKey='', formBase=null;
 const data = () => demo?demoRecords:records;
 const everyone = () => activePerson==='all'&&!demo;
-let currentChart=null, inspectedDate=null;
-const chartX = key => 52+(new Date(key+'T12:00:00')-new Date(currentChart.start+'T12:00:00'))/Math.max(86400000,new Date(currentChart.end+'T12:00:00')-new Date(currentChart.start+'T12:00:00'))*630;
+let currentChart=null, inspectedDate=null, chartWidth=700;
+const chartSpan = () => chartWidth-70;
+const chartX = key => 52+(new Date(key+'T12:00:00')-new Date(currentChart.start+'T12:00:00'))/Math.max(86400000,new Date(currentChart.end+'T12:00:00')-new Date(currentChart.start+'T12:00:00'))*chartSpan();
 const chartY = weight => 20+(currentChart.max-weight)/(currentChart.max-currentChart.min)*185;
 const fmt = (key,options={month:'long',day:'numeric'}) => new Date(`${key}T12:00:00`).toLocaleDateString('ja-JP',options);
 const signed = num => (num>0?'+':'')+num.toFixed(2);
@@ -57,13 +58,14 @@ function renderCalendar() {
   $('calendar-grid').innerHTML=html;
 }
 function renderChart() {
+ chartWidth=Math.max(300,$('chart-container').clientWidth);$('weight-chart').setAttribute('viewBox',`0 0 ${chartWidth} 245`);
  const selected=everyone()?profiles:[{id:activePerson,name:demo?'デモ':profiles.find(p=>p.id===activePerson)?.name??'体重',records:data()}];
  currentChart=chartModel(selected,period,today);
  const {series,dates,min,max,start,end}=currentChart;
  let svg='';
- for(let i=0;i<=4;i++){const yy=20+185*i/4;svg+=`<line x1="52" y1="${yy}" x2="682" y2="${yy}" stroke="#e0e8dc" stroke-dasharray="3 5"/><text x="42" y="${yy+5}" fill="#70816a" text-anchor="end" font-size="15" stroke="none">${(max-(max-min)*i/4).toFixed(1)}</text>`;}
+ for(let i=0;i<=4;i++){const yy=20+185*i/4;svg+=`<line x1="52" y1="${yy}" x2="${chartWidth-18}" y2="${yy}" stroke="#e0e8dc" stroke-dasharray="3 5"/><text x="42" y="${yy+5}" fill="#70816a" text-anchor="end" font-size="13" stroke="none">${(max-(max-min)*i/4).toFixed(1)}</text>`;}
  const startTime=new Date(start+'T12:00:00').getTime(),endTime=new Date(end+'T12:00:00').getTime();
- for(let i=0;i<=4;i++){const key=dateKey(new Date(startTime+(endTime-startTime)*i/4));svg+=`<text x="${52+630*i/4}" y="235" fill="#70816a" text-anchor="middle" font-size="15" stroke="none">${Number(key.slice(5,7))}/${Number(key.slice(8))}</text>`;}
+ for(let i=0;i<=4;i++){const key=dateKey(new Date(startTime+(endTime-startTime)*i/4));svg+=`<text x="${52+chartSpan()*i/4}" y="235" fill="#70816a" text-anchor="middle" font-size="13" stroke="none">${Number(key.slice(5,7))}/${Number(key.slice(8))}</text>`;}
  for(const line of series){
   const path=line.entries.map(([key,r],i)=>`${i?'L':'M'}${chartX(key).toFixed(2)},${chartY(r.weight).toFixed(2)}`).join(' ');
   if(line.entries.length>1)svg+=`<path class="weight-series" data-person="${escapeHTML(line.id)}" d="${path}" stroke="${line.color}" stroke-width="2.8" fill="none" ${line.dashed?'stroke-dasharray="7 4"':''}/>`;
@@ -149,7 +151,7 @@ function inspectPointer(event){
  if(!currentChart?.dates.length)return;
  const svg=$('weight-chart'),matrix=svg.getScreenCTM();if(!matrix)return;
  const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
- inspectDate(nearestChartDate(currentChart,(point.x-52)/630));
+ inspectDate(nearestChartDate(currentChart,(point.x-52)/chartSpan()));
 }
 $('weight-chart').addEventListener('pointerdown',event=>{inspectPointer(event);$('weight-chart').setPointerCapture(event.pointerId);});
 $('weight-chart').addEventListener('pointermove',event=>{if(event.pointerType==='mouse'||event.buttons||$('weight-chart').hasPointerCapture(event.pointerId))inspectPointer(event);});
@@ -194,3 +196,5 @@ $('refresh-room').addEventListener('click',refreshRoom);
 setInterval(()=>{if(document.visibilityState==='visible'&&profiles.length&&!demo)refreshRoom();},30000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&profiles.length)refreshRoom();});
 await refreshRoom();
+
+new ResizeObserver(()=>{if(currentChart&&Math.abs(Math.max(300,$('chart-container').clientWidth)-chartWidth)>1)renderChart();}).observe($('chart-container'));
