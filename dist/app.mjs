@@ -1,12 +1,12 @@
-import {chartModel,nearestChartDate,chartValuesAt} from './chart-model.mjs';
+import {chartModel,nearestChartDate,chartValuesAt,shiftMonth} from './chart-model.mjs';
 import {dateKey,shiftDay,deltaFor,feedback,validateEntry,cleanRecords,makeDemo,periodRecords,csvFor} from './core.mjs';
 const $ = id => document.getElementById(id);
 const STORAGE_KEY = 'karoyaka-weight-v1';
-let today = dateKey(), records = {}, demo = false, demoRecords = {}, view = 'home', period = '30', month = new Date(`${today.slice(0,7)}-01T12:00:00`), selectedReasons = [], pendingDelete = null, toastTimer;
+let today = dateKey(), records = {}, demo = false, demoRecords = {}, view = 'home', period = 'month', month = new Date(`${today.slice(0,7)}-01T12:00:00`), selectedReasons = [], pendingDelete = null, toastTimer;
 let storageWarning = ''; let profiles=[], activePerson='0', roomKey='', formBase=null;
 const data = () => demo?demoRecords:records;
 const everyone = () => activePerson==='all'&&!demo;
-let currentChart=null, inspectedDate=null, chartWidth=700;
+let currentChart=null, inspectedDate=null, chartWidth=700, selectedMonth=today.slice(0,7);
 const chartSpan = () => chartWidth-70;
 const chartX = key => 52+(new Date(key+'T12:00:00')-new Date(currentChart.start+'T12:00:00'))/Math.max(86400000,new Date(currentChart.end+'T12:00:00')-new Date(currentChart.start+'T12:00:00'))*chartSpan();
 const chartY = weight => 20+(currentChart.max-weight)/(currentChart.max-currentChart.min)*185;
@@ -60,7 +60,7 @@ function renderCalendar() {
 function renderChart() {
  chartWidth=Math.max(300,$('chart-container').clientWidth);$('weight-chart').setAttribute('viewBox',`0 0 ${chartWidth} 245`);
  const selected=everyone()?profiles:[{id:activePerson,name:demo?'デモ':profiles.find(p=>p.id===activePerson)?.name??'体重',records:data()}];
- currentChart=chartModel(selected,period,today);
+ currentChart=chartModel(selected,period,today,selectedMonth);
  const {series,dates,min,max,start,end}=currentChart;
  let svg='';
  for(let i=0;i<=4;i++){const yy=20+185*i/4;svg+=`<line x1="52" y1="${yy}" x2="${chartWidth-18}" y2="${yy}" stroke="#e0e8dc" stroke-dasharray="3 5"/><text x="42" y="${yy+5}" fill="#70816a" text-anchor="end" font-size="13" stroke="none">${(max-(max-min)*i/4).toFixed(1)}</text>`;}
@@ -75,8 +75,11 @@ function renderChart() {
  for(const line of series)svg+=`<circle id="cursor-${escapeHTML(line.id)}" r="6" fill="${line.color}" stroke="white" stroke-width="2"/>`;
  svg+='</g>';
  $('weight-chart').innerHTML=svg;$('chart-empty').hidden=dates.length>0;
- $('weight-chart').setAttribute('aria-label',dates.length?`${series.map(line=>`${line.name} ${line.entries.length}件`).join('、')}の体重グラフ。下のスライダーで日付ごとの体重を確認できます。`:'体重の推移グラフ。まだ記録がありません。');
- $('chart-scrubber').disabled=!dates.length;$('chart-scrubber').max=Math.max(0,dates.length-1);$('chart-inspection').hidden=!dates.length;
+ $('weight-chart').setAttribute('aria-label',dates.length?`${series.map(line=>`${line.name} ${line.entries.length}件`).join('、')}の体重グラフ。グラフを横になぞるか、左右キーで日付ごとの体重を確認できます。`:'体重の推移グラフ。まだ記録がありません。');
+ $('chart-inspection').hidden=!dates.length;
+ $('month-toolbar').hidden=period!=='month';$('chart-month').max=today.slice(0,7);$('chart-month').value=selectedMonth;$('next-chart-month').disabled=selectedMonth>=today.slice(0,7);
+ $('chart-period-label').textContent=period==='month'?`${selectedMonth.slice(0,4)}年${Number(selectedMonth.slice(5))}月の記録`:`${fmt(start)}〜${fmt(end)}`;
+ $('chart-empty-message').textContent=period==='month'?'この月にはまだ記録がありません。':'この期間にはまだ記録がありません。';
  $('chart-statistics').hidden=everyone();
  const entries=series[0]?.entries??[],values=entries.map(([,r])=>r.weight);
  $('period-average').innerHTML=`${entries.length?(values.reduce((a,b)=>a+b,0)/entries.length).toFixed(2):'—'}<small> kg</small>`;
@@ -94,8 +97,6 @@ function inspectDate(key){
  $('inspection-date').textContent=fmt(key,{year:'numeric',month:'long',day:'numeric',weekday:'short'});
  $('inspection-values').innerHTML=rows.map(r=>`<span><i style="background:${r.color}"></i>${escapeHTML(r.name)} <strong>${r.weight===null?'未記録':r.weight.toFixed(2)+' kg'}</strong></span>`).join('');
  for(const row of rows){const marker=$('cursor-'+row.id);marker.setAttribute('cx',x);if(row.weight===null)marker.setAttribute('visibility','hidden');else{marker.removeAttribute('visibility');marker.setAttribute('cy',chartY(row.weight));}}
- $('chart-scrubber').value=currentChart.dates.indexOf(key);
- $('chart-scrubber').setAttribute('aria-valuetext',`${fmt(key)}、${rows.map(r=>`${r.name} ${r.weight===null?'未記録':r.weight.toFixed(2)+'kg'}`).join('、')}`);
 }
 function renderNotes() {
   const entries=Object.entries(data()).filter(([key])=>key<=today).sort(([a],[b])=>b.localeCompare(a));
@@ -146,16 +147,19 @@ document.querySelector('.brand').addEventListener('click',()=>setView('home'));
 $('jump-record').addEventListener('click',()=>focusRecord());
 $('calendar-grid').addEventListener('click',event=>{const button=event.target.closest('[data-date]');if(button)focusRecord(button.dataset.date);});
 $('previous-month').addEventListener('click',()=>{month.setMonth(month.getMonth()-1);renderCalendar();});$('next-month').addEventListener('click',()=>{month.setMonth(month.getMonth()+1);renderCalendar();});$('calendar-today').addEventListener('click',()=>{month=new Date(`${today.slice(0,7)}-01T12:00:00`);renderCalendar();});
-document.querySelectorAll('[data-period]').forEach(button=>button.addEventListener('click',()=>{period=button.dataset.period;renderChart();}));
+document.querySelectorAll('[data-period]').forEach(button=>button.addEventListener('click',()=>{period=button.dataset.period;inspectedDate=null;renderChart();}));
+$('chart-month').addEventListener('change',event=>{if(/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)&&event.target.value<=today.slice(0,7)){selectedMonth=event.target.value;period='month';inspectedDate=null;renderChart();}});
+function moveChartMonth(amount){selectedMonth=shiftMonth(selectedMonth,amount);period='month';inspectedDate=null;renderChart();}
+$('previous-chart-month').addEventListener('click',()=>moveChartMonth(-1));$('next-chart-month').addEventListener('click',()=>{if(selectedMonth<today.slice(0,7))moveChartMonth(1);});$('current-chart-month').addEventListener('click',()=>{selectedMonth=today.slice(0,7);inspectedDate=null;period='month';renderChart();});
 function inspectPointer(event){
  if(!currentChart?.dates.length)return;
  const svg=$('weight-chart'),matrix=svg.getScreenCTM();if(!matrix)return;
  const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
  inspectDate(nearestChartDate(currentChart,(point.x-52)/chartSpan()));
 }
+$('weight-chart').addEventListener('keydown',event=>{const dates=currentChart?.dates??[];if(!dates.length||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const index=Math.max(0,dates.indexOf(inspectedDate));inspectDate(dates[event.key==='Home'?0:event.key==='End'?dates.length-1:Math.max(0,Math.min(dates.length-1,index+(event.key==='ArrowRight'?1:-1)))]);});
 $('weight-chart').addEventListener('pointerdown',event=>{inspectPointer(event);$('weight-chart').setPointerCapture(event.pointerId);});
 $('weight-chart').addEventListener('pointermove',event=>{if(event.pointerType==='mouse'||event.buttons||$('weight-chart').hasPointerCapture(event.pointerId))inspectPointer(event);});
-$('chart-scrubber').addEventListener('input',event=>{const date=currentChart?.dates[Number(event.target.value)];if(date)inspectDate(date);});
 $('notes-list').addEventListener('click',event=>{const edit=event.target.closest('[data-edit]'),del=event.target.closest('[data-delete]');if(edit)focusRecord(edit.dataset.edit);if(del){pendingDelete=del.dataset.delete;$('delete-description').textContent=`${fmt(pendingDelete,{year:'numeric',month:'long',day:'numeric'})}の体重とメモを削除します。`;$('delete-dialog').showModal();}if(event.target.closest('#empty-record-button'))focusRecord();});
 $('cancel-delete').addEventListener('click',()=>$('delete-dialog').close());$('confirm-delete').addEventListener('click',async()=>{const next={...data()};delete next[pendingDelete];if(await persist(next)){renderAll();if($('record-date').value===pendingDelete)loadForm(pendingDelete);$('delete-dialog').close();toast('記録を削除しました。');}});
 for(const id of ['close-result','result-done'])$(id).addEventListener('click',()=>$('result-dialog').close());
