@@ -1,6 +1,1 @@
-{
-  "version": 2,
-  "framework": null,
-  "buildCommand": null,
-  "outputDirectory": "dist"
-}
+{"version":2,"framework":null,"buildCommand":null,"outputDirectory":"dist"}
