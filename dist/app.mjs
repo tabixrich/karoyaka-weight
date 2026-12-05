@@ -3,7 +3,7 @@ import {dateKey,shiftDay,deltaFor,feedback,validateEntry,cleanRecords,makeDemo,p
 const $ = id => document.getElementById(id);
 const STORAGE_KEY = 'karoyaka-weight-v1';
 let today = dateKey(), records = {}, demo = false, demoRecords = {}, view = 'home', period = 'month', month = new Date(`${today.slice(0,7)}-01T12:00:00`), selectedReasons = [], pendingDelete = null, toastTimer;
-let storageWarning = ''; let profiles=[], activePerson='0', roomKey='', formBase=null, pendingRecordDate=null;
+let storageWarning = ''; let profiles=[], activePerson='0', roomKey='', formBase=null, pendingRecordDate=null, savingRecord=false;
 const data = () => demo?demoRecords:records;
 const everyone = () => activePerson==='all'&&!demo;
 let currentChart=null, inspectedDate=null, chartWidth=700, selectedMonth=today.slice(0,7);
@@ -22,7 +22,7 @@ async function persist(next) {
  const keys=[...new Set([...Object.keys(records),...Object.keys(next)])];
  const changes=keys.filter(key=>JSON.stringify(records[key])!==JSON.stringify(next[key])).map(date=>({profileId:activePerson,date,entry:next[date]??null,expected:date===$('record-date').value?formBase:records[date]??null}));
  if(!changes.length)return true;
- try{const result=await roomRequest('PATCH',{changes});applyRoom(result);return true;}catch(error){toast(error.message);return false;}
+ try{const result=await roomRequest('PATCH',{changes});applyRoom(result);return true;}catch(error){$('form-error').textContent=error.message;saveStatus(error.message,'error');return false;}
 }
 function refreshToday() {
   today=dateKey();$('record-date').max=today;
@@ -133,14 +133,20 @@ function updateComparison() {
   $('comparison-hint').textContent=delta===null?'':delta<0?`前日より${Math.abs(delta).toFixed(2)}kg減っています。コツコツ記録、いいですね！`:delta>0?`前日より${delta.toFixed(2)}kg増えています。気づきを残してみましょう。`:'前日と同じ体重です。今日も記録を続けよう。';
 }
 function focusRecord(key=today) {if(everyone()){openRecordPerson(key);return;}setView('home');loadForm(key);$('record-card').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});$('weight-input').focus({preventScroll:true});}
+function saveStatus(message,state=''){const el=$('save-status');el.textContent=message;el.dataset.state=state;}
 $('record-form').addEventListener('submit',async event=>{
-  event.preventDefault();refreshToday();
-  const entry={date:$('record-date').value,weight:Number($('weight-input').value),memo:$('memo-input').value.trim(),reasons:[...selectedReasons]};
-  const error=validateEntry(data(),entry,today);
-  if(error){$('form-error').textContent=error;if(error.startsWith('増えた'))$('memo-input').focus();else if(error.startsWith('体重'))$('weight-input').focus();return;}
-  const delta=deltaFor(data(),entry.date,entry.weight),next={...data(),[entry.date]:{weight:entry.weight,memo:entry.memo,reasons:entry.reasons}};
+ event.preventDefault();if(savingRecord)return;refreshToday();
+ const entry={date:$('record-date').value,weight:Number($('weight-input').value),memo:$('memo-input').value.trim(),reasons:[...selectedReasons]};
+ const error=validateEntry(data(),entry,today);$('form-error').textContent=error;
+ if(error){saveStatus(error,'error');return;}
+ const delta=deltaFor(data(),entry.date,entry.weight),next={...data(),[entry.date]:{weight:entry.weight,memo:entry.memo,reasons:entry.reasons}};
+ savingRecord=true;$('save-record-button').disabled=true;$('save-record-button').setAttribute('aria-busy','true');$('save-label').textContent='保存中…';saveStatus('サーバーに保存しています…','saving');
+ try{
   if(!await persist(next))return;
-  renderAll();loadForm(entry.date);const f=feedback(delta);$('result-title').textContent=f.title;$('result-text').textContent=f.text+(demo?'\n（デモ内の記録です）':'');$('result-weight').innerHTML=`${entry.weight.toFixed(2)}<small>kg</small>`;$('result-dialog').showModal();
+  renderAll();loadForm(entry.date);saveStatus(`${fmt(entry.date)}の体重 ${entry.weight.toFixed(2)}kgを保存しました。`,'success');
+  const f=feedback(delta);$('result-title').textContent=f.title;$('result-text').textContent=f.text+(demo?'\n（デモ内の記録です）':'');$('result-weight').innerHTML=`${entry.weight.toFixed(2)}<small>kg</small>`;$('result-dialog').showModal();
+ }catch(error){$('form-error').textContent='保存結果を確認できませんでした。「同期」で確認してから再試行してください。';saveStatus($('form-error').textContent,'error');}
+ finally{savingRecord=false;$('save-record-button').disabled=false;$('save-record-button').removeAttribute('aria-busy');$('save-label').textContent=data()[entry.date]?'記録を更新':entry.date===today?'今日の体重を保存':'この日の体重を保存';}
 });
 $('weight-input').addEventListener('input',()=>{updateComparison();$('form-error').textContent='';});
 $('record-date').addEventListener('change',()=>{if($('record-date').value)loadForm($('record-date').value);});
@@ -178,7 +184,12 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 refreshToday();loadForm(today);renderAll();
 if(storageWarning)toast(storageWarning);
 
-async function roomRequest(method='GET',body){const response=await fetch('/api/room',{method,credentials:'same-origin',cache:'no-store',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const result=await response.json();if(!response.ok)throw Object.assign(new Error(result.error||'同期できませんでした。'),{status:response.status});return result;}
+async function roomRequest(method='GET',body){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
+ try{const response=await fetch('/api/room',{method,credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});let result;try{result=await response.json();}catch{throw new Error('サーバーから保存結果が返りませんでした。再試行してください。');}if(!response.ok)throw Object.assign(new Error(result.error||'同期できませんでした。'),{status:response.status});return result;}
+ catch(error){if(error.name==='AbortError')throw new Error('通信に時間がかかっています。入力内容は残っています。「同期」で保存結果を確認してから再試行してください。');throw error;}
+ finally{clearTimeout(timer);}
+}
 function renderComparison(){
  const all=everyone();$('comparison-people').hidden=!all;
  $('demo-button').disabled=all;$('export-button').disabled=all||demo;$('mobile-export-button').disabled=all||demo;

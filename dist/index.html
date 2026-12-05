@@ -58,7 +58,7 @@
             <div id="comparison-hint" class="comparison-hint" hidden></div>
             <label class="memo-label" for="memo-input"><span id="memo-label-text">今日のひとこと</span><span class="optional" id="memo-optional">任意</span></label><textarea id="memo-input" rows="2" maxlength="500" placeholder="食事や運動、気づいたことを残そう。"></textarea>
             <div class="reason-tags" aria-label="メモに追加する理由"><button type="button" data-reason="外食" aria-pressed="false">外食</button><button type="button" data-reason="塩分多め" aria-pressed="false">塩分多め</button><button type="button" data-reason="睡眠不足" aria-pressed="false">睡眠不足</button><button type="button" data-reason="運動" aria-pressed="false">運動</button><button type="button" data-reason="理由はまだ不明" aria-pressed="false">まだわからない</button></div>
-            <p class="form-error" id="form-error" role="alert"></p><button type="submit" class="button-primary save-button"><svg><use href="#i-check"/></svg><span id="save-label">今日の体重を保存</span></button><p class="form-caption">過去の日付も選んで記録・編集できます</p>
+            <p class="form-error" id="form-error" role="alert"></p><p id="save-status" class="save-status" role="status" aria-live="polite"></p><button type="submit" id="save-record-button" class="button-primary save-button"><svg><use href="#i-check"/></svg><span id="save-label">今日の体重を保存</span></button><p class="form-caption">過去の日付も選んで記録・編集できます</p>
           </form>
         </article>
       </section>

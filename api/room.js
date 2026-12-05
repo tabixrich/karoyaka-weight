@@ -1,10 +1,20 @@
-import {get,put,BlobPreconditionFailedError} from '@vercel/blob';
+import {get,head,put,BlobPreconditionFailedError} from '@vercel/blob';
 import {createHash} from 'node:crypto';
 import {cleanRecords,validDate,validateEntry} from '../dist/core.mjs';
 const keyOK=k=>typeof k==='string'&&/^[a-f0-9]{64}$/.test(k);
 const cookie=k=>`__Host-karoyaka=${k}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000`;
 const pathname=k=>`rooms/${createHash('sha256').update(k).digest('hex')}.json`;
-async function read(key){const r=await get(pathname(key),{access:'private',useCache:false});if(!r||r.statusCode!==200)return null;return {room:JSON.parse(await new Response(r.stream).text()),etag:r.blob.etag};}
+async function read(key,forWrite=false){
+ // The download response can carry a transport/compression ETag. Conditional
+ // writes must use the object ETag returned by the metadata API instead.
+ // Read metadata before content: a write between these reads makes ifMatch
+ // fail, so the retry rereads both instead of overwriting another update.
+ const metadata=forWrite?await head(pathname(key)):null;
+ if(forWrite&&!metadata?.etag)throw new Error('Missing object version');
+ const r=await get(pathname(key),{access:'private',useCache:false});
+ if(!r||r.statusCode!==200)return null;
+ return {room:JSON.parse(await new Response(r.stream).text()),etag:metadata?.etag??r.blob.etag};
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');
  const send=(status,data)=>res.status(status).json(data);
@@ -31,7 +41,7 @@ export default async function handler(req,res){
   if(req.method==='GET'){const found=await read(key);return found?send(200,{...found.room,key}):send(404,{error:'ルームがありません。'});}
   if(!Array.isArray(body.changes)||!body.changes.length||body.changes.length>10)return send(400,{error:'変更内容が不正です。'});
   for(let attempt=0;attempt<4;attempt++){
-   const found=await read(key);if(!found)return send(404,{error:'ルームがありません。'});
+   const found=await read(key,true);if(!found)return send(404,{error:'ルームがありません。'});
    for(const c of body.changes){const p=found.room.profiles.find(p=>p.id===c.profileId);if(!p||!validDate(c.date))return send(400,{error:'日付・人物が不正です。'});if(JSON.stringify(p.records[c.date]??null)!==JSON.stringify(c.expected??null))return send(409,{error:'この日の記録は別のスマホで更新されました。最新の記録を読み直してから編集してください。'});if(c.entry!==null){const clean=cleanRecords({[c.date]:c.entry});if(!clean[c.date])return send(400,{error:'体重の形式が不正です。'});const err=validateEntry(p.records,{date:c.date,...clean[c.date]},new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date()));if(err)return send(400,{error:err});p.records[c.date]=clean[c.date];}else delete p.records[c.date];}
    found.room.updatedAt=new Date().toISOString();
    try{await put(pathname(key),JSON.stringify(found.room),{access:'private',allowOverwrite:true,addRandomSuffix:false,ifMatch:found.etag,contentType:'application/json'});return send(200,{...found.room,key});}catch(err){if(err instanceof BlobPreconditionFailedError)continue;throw err;}
