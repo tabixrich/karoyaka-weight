@@ -1,0 +1,134 @@
+import {dateKey,shiftDay,deltaFor,feedback,validateEntry,cleanRecords,makeDemo,periodRecords,csvFor} from './core.mjs';
+const $ = id => document.getElementById(id);
+const STORAGE_KEY = 'karoyaka-weight-v1';
+let today = dateKey(), records = {}, demo = false, demoRecords = {}, view = 'home', period = '30', month = new Date(`${today.slice(0,7)}-01T12:00:00`), selectedReasons = [], pendingDelete = null, toastTimer;
+let storageWarning = '';
+try { const raw = localStorage.getItem(STORAGE_KEY); records = cleanRecords(raw ? JSON.parse(raw) : {}); } catch { storageWarning = '保存済みの記録を読み込めませんでした。ブラウザの保存設定をご確認ください。'; }
+const data = () => demo?demoRecords:records;
+const fmt = (key,options={month:'long',day:'numeric'}) => new Date(`${key}T12:00:00`).toLocaleDateString('ja-JP',options);
+const signed = num => (num>0?'+':'')+num.toFixed(1);
+const escapeHTML = value => String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
+function toast(message) { clearTimeout(toastTimer); $('toast').textContent=message; $('toast').hidden=false; toastTimer=setTimeout(()=>$('toast').hidden=true,4500); }
+function persist(next) {
+  if(demo) { demoRecords=next;return true; }
+  try {localStorage.setItem(STORAGE_KEY,JSON.stringify(next));records=next;return true;} catch {toast('保存できませんでした。ブラウザの空き容量・保存設定を確認して、もう一度お試しください。');return false;}
+}
+function refreshToday() {
+  today=dateKey();$('record-date').max=today;
+  $('today-label').textContent=new Date().toLocaleDateString('ja-JP',{year:'numeric',month:'long',day:'numeric',weekday:'short'});
+}
+function renderSummary() {
+  const entries=Object.entries(data()).filter(([key])=>key<=today).sort(([a],[b])=>a.localeCompare(b));
+  const latest=entries.at(-1); const delta=latest?deltaFor(data(),latest[0]):null;
+  $('latest-weight').textContent=latest?latest[1].weight.toFixed(1):'—';
+  $('latest-date').textContent=latest?`${fmt(latest[0],{year:'numeric',month:'long',day:'numeric'})} の記録`:'最初の記録をはじめましょう';
+  $('difference').innerHTML=`<span>${delta===null?'—':signed(delta)}</span><small>kg</small>`;
+  $('difference').className='stat-number '+(delta<0?'decrease':delta>0?'increase':'');
+  $('difference-caption').textContent=delta===null?'前日の記録があると比較できます':delta<0?'コツコツ記録していて、すごい！':delta>0?'気づきをメモして、また明日。':'自分と向き合う習慣、いいですね。';
+  const count=entries.filter(([key])=>key.startsWith(today.slice(0,7))).length;
+  const days=new Date(Number(today.slice(0,4)),Number(today.slice(5,7)),0).getDate();
+  $('month-count').textContent=count;$('days-in-month').textContent=days;$('month-progress-fill').style.width=`${count/days*100}%`;
+  let streak=0;let current=data()[today]?today:shiftDay(today,-1);
+  while(data()[current]){streak++;current=shiftDay(current,-1);}
+  $('streak-caption').textContent=streak?`${streak}日連続で記録できています`:'今日から、気軽にはじめよう';
+  if(latest) {const f=feedback(delta);$('encouragement-title').textContent=f.title;$('encouragement-text').textContent=f.text;$('encouragement-tag').textContent=f.tag;}
+  else {$('encouragement-title').innerHTML='記録することが、<br>じぶんを大切にする一歩。';$('encouragement-text').innerHTML='まずは今日の体重をひとつ。<br>小さな習慣を、一緒に育てていきましょう。';$('encouragement-tag').textContent='できた日を、大切に。';}
+}
+function renderCalendar() {
+  $('calendar-month').textContent=month.toLocaleDateString('ja-JP',{year:'numeric',month:'long'});
+  const first=dateKey(month),offset=(month.getDay()+6)%7,days=new Date(month.getFullYear(),month.getMonth()+1,0).getDate(),cells=Math.ceil((offset+days)/7)*7;
+  let html='';
+  for(let i=0;i<cells;i++) {
+    const key=shiftDay(first,i-offset),day=Number(key.slice(-2)),entry=data()[key],delta=entry?deltaFor(data(),key):null;
+    const classes=['day',key.slice(0,7)!==first.slice(0,7)?'outside':'',entry?'recorded':'',key===today?'today':'',key===$('record-date').value?'selected':''].join(' ');
+    const label=`${fmt(key,{year:'numeric',month:'long',day:'numeric'})}${entry?`、${entry.weight.toFixed(1)}kg${entry.memo?'、メモあり':''}`:'、未記録'}${key>today?'、未来の日付':''}`;
+    html+=`<button type="button" data-date="${key}" class="${classes}" ${key>today?'disabled':''} aria-label="${label}" ${key===today?'aria-current="date"':''} aria-pressed="${key===$('record-date').value}"><span>${day}</span>${entry?`<small class="${delta<0?'decrease':delta>0?'increase':''}">${entry.weight.toFixed(1)}</small>${entry.memo||entry.reasons.length?'<i class="memo-dot"></i>':''}`:''}</button>`;
+  }
+  $('calendar-grid').innerHTML=html;
+}
+function renderChart() {
+  const entries=periodRecords(data(),period,today);
+  const width=700,height=245,left=45,right=13,top=20,bottom=34,w=width-left-right,h=height-top-bottom;
+  const values=entries.map(([,r])=>r.weight);const minimum=values.length?Math.min(...values):60,maximum=values.length?Math.max(...values):65;
+  const padding=Math.max((maximum-minimum)*.2,.3),min=Math.floor((minimum-padding)*10)/10,max=Math.ceil((maximum+padding)*10)/10;
+  const end=new Date(`${today}T12:00:00`).getTime();
+  const startKey=period==='all'?(entries[0]?.[0]??shiftDay(today,-29)):shiftDay(today,-(Number(period)-1));
+  const start=new Date(`${startKey}T12:00:00`).getTime(),span=Math.max(end-start,86400000);
+  const x=key=>left+((new Date(`${key}T12:00:00`).getTime()-start)/span)*w;
+  const y=value=>top+(max-value)/(max-min)*h;
+  let svg='<defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#91b28c" stop-opacity=".22"/><stop offset="100%" stop-color="#91b28c" stop-opacity=".015"/></linearGradient></defs>';
+  for(let i=0;i<=4;i++){const yy=top+h*i/4;svg+=`<line x1="${left}" y1="${yy}" x2="${width-right}" y2="${yy}" stroke="#e7ece1" stroke-width="1" stroke-dasharray="3 5"/><text x="${left-12}" y="${yy+4}" fill="#a6b09a" text-anchor="end" font-size="12" stroke="none" font-family="sans-serif">${(max-(max-min)*i/4).toFixed(1)}</text>`;}
+  for(let i=0;i<=4;i++){const position=left+w*i/4;const key=dateKey(new Date(start+(end-start)*i/4));svg+=`<text x="${position}" y="${height-9}" fill="#a6b09a" text-anchor="middle" font-size="12" stroke="none" font-family="sans-serif">${Number(key.slice(5,7))}/${Number(key.slice(8))}</text>`;}
+  if(entries.length){const coordinates=entries.map(([key,r])=>[x(key),y(r.weight)]);const path=coordinates.map(([xx,yy],i)=>`${i?'L':'M'}${xx.toFixed(2)},${yy.toFixed(2)}`).join(' ');if(entries.length>1)svg+=`<path d="${path} L${coordinates.at(-1)[0]},${top+h} L${coordinates[0][0]},${top+h} Z" fill="url(#chart-fill)" stroke="none"/><path d="${path}" fill="none" stroke="#7a9e70" stroke-width="2.5" stroke-linejoin="round"/>`;
+    entries.forEach(([key,r],i)=>{const [xx,yy]=coordinates[i];svg+=`<g class="chart-point" data-date="${key}" tabindex="0" role="img" aria-label="${fmt(key)}、${r.weight.toFixed(1)}kg"><circle cx="${xx}" cy="${yy}" r="11" fill="transparent" stroke="none"/><circle cx="${xx}" cy="${yy}" r="${i===entries.length-1?4.5:3}" fill="${i===entries.length-1?'#5b854e':'#fff'}" stroke="#7a9e70" stroke-width="1.7"/><title>${fmt(key)} ${r.weight.toFixed(1)}kg</title></g>`;});
+  }
+  $('weight-chart').innerHTML=svg;$('chart-empty').hidden=entries.length>0;
+  $('weight-chart').setAttribute('aria-label',entries.length?`体重の推移。${fmt(entries[0][0])}から${fmt(entries.at(-1)[0])}まで${entries.length}件、${minimum.toFixed(1)}〜${maximum.toFixed(1)}kg。`:'体重の推移グラフ。まだ記録がありません。');
+  $('period-average').innerHTML=`${entries.length?(values.reduce((a,b)=>a+b,0)/entries.length).toFixed(1):'—'}<small> kg</small>`;
+  $('period-change').innerHTML=`${entries.length>=2?signed(values.at(-1)-values[0]):'—'}<small> kg</small>`;
+  $('chart-tooltip').hidden=true;
+  document.querySelectorAll('[data-period]').forEach(button=>{button.classList.toggle('selected',button.dataset.period===period);button.setAttribute('aria-pressed',button.dataset.period===period);});
+}
+function renderNotes() {
+  const entries=Object.entries(data()).filter(([key])=>key<=today).sort(([a],[b])=>b.localeCompare(a));
+  $('notes-count').textContent=`${entries.length}件の記録`;
+  $('notes-list').innerHTML=entries.length?entries.map(([key,r])=>{const delta=deltaFor(data(),key);const memo=[r.reasons.join('・'),r.memo].filter(Boolean).join('\n');return `<article class="note-row"><div class="note-date">${fmt(key)}<small>${key.slice(0,4)}年 · ${fmt(key,{weekday:'long'})}</small></div><div class="note-weight">${r.weight.toFixed(1)}<small>kg</small><span class="note-diff ${delta<0?'decrease':delta>0?'increase':''}">${delta===null?'前日の記録なし':`前日比 ${signed(delta)}kg`}</span></div><div class="note-comment ${memo?'':'empty'}">${memo?escapeHTML(memo):'ひとことメモはありません'}</div><div class="note-actions"><button class="icon-button" data-edit="${key}" aria-label="${fmt(key)}の記録を編集">${icon('edit')}</button><button class="icon-button" data-delete="${key}" aria-label="${fmt(key)}の記録を削除">${icon('trash')}</button></div></article>`;}).join(''):'<div class="notes-empty">あなたの記録を、ひとつずつ。<p>ホームから体重を記録すると、ここに表示されます。</p><button class="button-primary" id="empty-record-button">最初の体重を記録</button></div>';
+}
+function renderAll(){renderSummary();renderCalendar();renderChart();renderNotes();}
+function setView(next) {
+  view=next;document.querySelector('main').classList.toggle('single-view',view!=='home');
+  $('home-content').hidden=view!=='home';$('visual-content').hidden=view==='notes';$('chart-card').hidden=!['home','graph'].includes(view);$('calendar-card').hidden=!['home','calendar'].includes(view);$('notes-card').hidden=view!=='notes';
+  document.querySelectorAll('[data-view]').forEach(button=>{button.classList.toggle('active',button.dataset.view===view);if(button.dataset.view===view)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});
+  const titles={home:['今日のわたしを、記録しよう。','数字の変化も、日々の気づきも。あなたのペースで、少しずつ。'],graph:['小さな変化を、見つめよう。','日々の記録をグラフに。少し長い目で、自分のペースを見つけよう。'],calendar:['積み重ねた日々を、ひと目で。','日付を選ぶと、その日の体重とメモを記録・編集できます。'],notes:['日々の気づきを、振り返ろう。','体重と一緒に残したひとことも、あなたの大切な記録。']};
+  $('page-title').textContent=titles[view][0];$('page-description').textContent=titles[view][1];
+}
+function loadForm(key) {
+  $('record-date').value=key;
+  const entry=data()[key];$('weight-input').value=entry?entry.weight.toFixed(1):'';$('memo-input').value=entry?.memo??'';selectedReasons=[...(entry?.reasons??[])];$('form-error').textContent='';
+  $('form-title').textContent=key===today?'今日の記録':`${fmt(key)}の記録`;
+  $('save-label').textContent=entry?'記録を更新':key===today?'今日の体重を保存':'この日の体重を保存';
+  document.querySelectorAll('[data-reason]').forEach(button=>button.setAttribute('aria-pressed',selectedReasons.includes(button.dataset.reason)));
+  updateComparison();renderCalendar();
+}
+function updateComparison() {
+  const val=$('weight-input').value.trim(),key=$('record-date').value;
+  const delta=key&&val?deltaFor(data(),key,Number(val)):null; const increased=delta!==null&&delta>0;
+  $('memo-label-text').textContent=increased?'増えた理由・気づき':'今日のひとこと';$('memo-optional').textContent=increased?'理由かメモを入力':'任意';$('memo-optional').classList.toggle('required',increased);
+  $('memo-input').placeholder=increased?'思い当たることを、ひとこと。わからなくても大丈夫。':'食事や運動、気づいたことを残そう。';
+  $('comparison-hint').hidden=delta===null||!val;$('comparison-hint').classList.toggle('positive',delta!==null&&delta<=0);
+  $('comparison-hint').textContent=delta===null?'':delta<0?`前日より${Math.abs(delta).toFixed(1)}kg減っています。コツコツ記録、いいですね！`:delta>0?`前日より${delta.toFixed(1)}kg増えています。気づきを残してみましょう。`:'前日と同じ体重です。今日も記録を続けよう。';
+}
+function focusRecord(key=today) {setView('home');loadForm(key);$('record-card').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});$('weight-input').focus({preventScroll:true});}
+$('record-form').addEventListener('submit',event=>{
+  event.preventDefault();refreshToday();
+  const entry={date:$('record-date').value,weight:Number($('weight-input').value),memo:$('memo-input').value.trim(),reasons:[...selectedReasons]};
+  const error=validateEntry(data(),entry,today);
+  if(error){$('form-error').textContent=error;if(error.startsWith('増えた'))$('memo-input').focus();else if(error.startsWith('体重'))$('weight-input').focus();return;}
+  const delta=deltaFor(data(),entry.date,entry.weight),next={...data(),[entry.date]:{weight:entry.weight,memo:entry.memo,reasons:entry.reasons}};
+  if(!persist(next))return;
+  renderAll();loadForm(entry.date);const f=feedback(delta);$('result-title').textContent=f.title;$('result-text').textContent=f.text+(demo?'\n（デモ内の記録です）':'');$('result-weight').innerHTML=`${entry.weight.toFixed(1)}<small>kg</small>`;$('result-dialog').showModal();
+});
+$('weight-input').addEventListener('input',()=>{updateComparison();$('form-error').textContent='';});
+$('record-date').addEventListener('change',()=>{if($('record-date').value)loadForm($('record-date').value);});
+for(const [id,amount] of [['weight-minus',-.1],['weight-plus',.1]])$(id).addEventListener('click',()=>{const latest=Object.entries(data()).sort(([a],[b])=>a.localeCompare(b)).at(-1);const current=Number($('weight-input').value)||(latest?.[1].weight??60);$('weight-input').value=Math.max(1,Math.min(500,Math.round((current+amount)*10)/10)).toFixed(1);updateComparison();});
+document.querySelectorAll('[data-reason]').forEach(button=>button.addEventListener('click',()=>{const reason=button.dataset.reason;if(selectedReasons.includes(reason))selectedReasons=selectedReasons.filter(x=>x!==reason);else selectedReasons.push(reason);button.setAttribute('aria-pressed',selectedReasons.includes(reason));$('form-error').textContent='';}));
+document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{setView(button.dataset.view);window.scrollTo({top:0,behavior:'auto'});}));
+document.querySelector('.brand').addEventListener('click',()=>setView('home'));
+$('jump-record').addEventListener('click',()=>focusRecord());
+$('calendar-grid').addEventListener('click',event=>{const button=event.target.closest('[data-date]');if(button)focusRecord(button.dataset.date);});
+$('previous-month').addEventListener('click',()=>{month.setMonth(month.getMonth()-1);renderCalendar();});$('next-month').addEventListener('click',()=>{month.setMonth(month.getMonth()+1);renderCalendar();});$('calendar-today').addEventListener('click',()=>{month=new Date(`${today.slice(0,7)}-01T12:00:00`);renderCalendar();});
+document.querySelectorAll('[data-period]').forEach(button=>button.addEventListener('click',()=>{period=button.dataset.period;renderChart();}));
+function chartTooltip(event) {const point=event.target.closest('.chart-point');if(!point)return;const key=point.dataset.date,r=data()[key],circle=point.querySelector('circle'),svgRect=$('weight-chart').getBoundingClientRect(),box=$('chart-container').getBoundingClientRect(),matrix=circle.getScreenCTM();if(!matrix)return;const position=new DOMPoint(Number(circle.getAttribute('cx')),Number(circle.getAttribute('cy'))).matrixTransform(matrix);$('chart-tooltip').textContent=`${fmt(key)} · ${r.weight.toFixed(1)}kg`;$('chart-tooltip').style.left=`${Math.max(65,Math.min(svgRect.width-65,position.x-box.left))}px`;$('chart-tooltip').style.top=`${position.y-box.top-12}px`;$('chart-tooltip').hidden=false;}
+$('weight-chart').addEventListener('pointerover',chartTooltip);$('weight-chart').addEventListener('focusin',chartTooltip);$('weight-chart').addEventListener('pointerleave',()=>$('chart-tooltip').hidden=true);$('weight-chart').addEventListener('focusout',()=>$('chart-tooltip').hidden=true);
+$('notes-list').addEventListener('click',event=>{const edit=event.target.closest('[data-edit]'),del=event.target.closest('[data-delete]');if(edit)focusRecord(edit.dataset.edit);if(del){pendingDelete=del.dataset.delete;$('delete-description').textContent=`${fmt(pendingDelete,{year:'numeric',month:'long',day:'numeric'})}の体重とメモを削除します。`;$('delete-dialog').showModal();}if(event.target.closest('#empty-record-button'))focusRecord();});
+$('cancel-delete').addEventListener('click',()=>$('delete-dialog').close());$('confirm-delete').addEventListener('click',()=>{const next={...data()};delete next[pendingDelete];if(persist(next)){renderAll();if($('record-date').value===pendingDelete)loadForm(pendingDelete);$('delete-dialog').close();toast('記録を削除しました。');}});
+for(const id of ['close-result','result-done'])$(id).addEventListener('click',()=>$('result-dialog').close());
+function toggleDemo() {demo=!demo;if(demo)demoRecords=makeDemo(today);$('demo-banner').hidden=!demo;$('demo-button').textContent=demo?'デモを終了':'デモを見る';$('export-button').disabled=demo;$('mobile-export-button').disabled=demo;renderAll();loadForm(today);toast(demo?'サンプル記録を表示しています。入力や編集も試せます。':'ご自身の記録に戻りました。');}
+$('demo-button').addEventListener('click',toggleDemo);$('exit-demo').addEventListener('click',toggleDemo);
+function exportRecords(){if(!Object.keys(records).length){toast('体重を記録すると、CSVで保存できます。');return;}const url=URL.createObjectURL(new Blob([csvFor(records)],{type:'text/csv;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download=`かろやか_体重記録_${today}.csv`;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('記録をCSVで保存しました。');}
+$('export-button').addEventListener('click',exportRecords);$('mobile-export-button').addEventListener('click',exportRecords);
+window.addEventListener('storage',event=>{if(event.key===STORAGE_KEY){try{records=cleanRecords(JSON.parse(event.newValue??'{}'));if(!demo){renderAll();loadForm($('record-date').value||today);toast('別のタブで更新した記録を反映しました。');}}catch{toast('別のタブの記録を読み込めませんでした。');}}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&today!==dateKey()){refreshToday();renderAll();loadForm(today);}});
+refreshToday();loadForm(today);renderAll();
+if(storageWarning)toast(storageWarning);
