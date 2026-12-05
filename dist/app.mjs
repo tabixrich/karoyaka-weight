@@ -3,7 +3,7 @@ import {dateKey,shiftDay,deltaFor,feedback,validateEntry,cleanRecords,makeDemo,p
 const $ = id => document.getElementById(id);
 const STORAGE_KEY = 'karoyaka-weight-v1';
 let today = dateKey(), records = {}, demo = false, demoRecords = {}, view = 'home', period = 'month', month = new Date(`${today.slice(0,7)}-01T12:00:00`), selectedReasons = [], pendingDelete = null, toastTimer;
-let storageWarning = ''; let profiles=[], activePerson='0', roomKey='', formBase=null;
+let storageWarning = ''; let profiles=[], activePerson='0', roomKey='', formBase=null, pendingRecordDate=null;
 const data = () => demo?demoRecords:records;
 const everyone = () => activePerson==='all'&&!demo;
 let currentChart=null, inspectedDate=null, chartWidth=700, selectedMonth=today.slice(0,7);
@@ -108,6 +108,7 @@ function renderNotes() {
 }
 function renderAll(){renderSummary();renderCalendar();renderChart();renderNotes();renderComparison();}
 function setView(next) {
+  if(everyone()&&next==='home'){openRecordPerson(today);return;}
   if(everyone())next='graph';
   view=next;document.querySelector('main').classList.toggle('single-view',view!=='home');
   $('home-content').hidden=view!=='home';$('visual-content').hidden=view==='notes';$('chart-card').hidden=!['home','graph'].includes(view);$('calendar-card').hidden=!['home','calendar'].includes(view);$('notes-card').hidden=view!=='notes';
@@ -131,7 +132,7 @@ function updateComparison() {
   $('comparison-hint').hidden=delta===null||!val;$('comparison-hint').classList.toggle('positive',delta!==null&&delta<=0);
   $('comparison-hint').textContent=delta===null?'':delta<0?`前日より${Math.abs(delta).toFixed(2)}kg減っています。コツコツ記録、いいですね！`:delta>0?`前日より${delta.toFixed(2)}kg増えています。気づきを残してみましょう。`:'前日と同じ体重です。今日も記録を続けよう。';
 }
-function focusRecord(key=today) {if(everyone()){toast('体重を記録・編集する人を選んでください。');$('person-select').focus();return;}setView('home');loadForm(key);$('record-card').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});$('weight-input').focus({preventScroll:true});}
+function focusRecord(key=today) {if(everyone()){openRecordPerson(key);return;}setView('home');loadForm(key);$('record-card').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});$('weight-input').focus({preventScroll:true});}
 $('record-form').addEventListener('submit',async event=>{
   event.preventDefault();refreshToday();
   const entry={date:$('record-date').value,weight:Number($('weight-input').value),memo:$('memo-input').value.trim(),reasons:[...selectedReasons]};
@@ -181,9 +182,9 @@ async function roomRequest(method='GET',body){const response=await fetch('/api/r
 function renderComparison(){
  const all=everyone();$('comparison-people').hidden=!all;
  $('demo-button').disabled=all;$('export-button').disabled=all||demo;$('mobile-export-button').disabled=all||demo;
- $('jump-record').setAttribute('aria-label',all?'記録する人を選ぶ':'体重を記録');
+ $('jump-record').setAttribute('aria-label','体重を記録');
  if(!all)return;
- $('comparison-people').innerHTML=profiles.map((p,i)=>{const entries=periodRecords(p.records,'all',today),last=entries.at(-1),first=entries[0];return `<article class="card comparison-person" style="--person-color:${['#236c58','#8560ae'][i%2]}"><h2>${escapeHTML(p.name)}</h2><div><strong>${last?last[1].weight.toFixed(2):'—'}<small> kg</small></strong><span>${last?fmt(last[0]):'未記録'}</span></div><p>目標 ${p.target.toFixed(2)}kg · ${entries.length}件の記録${last&&first?' · 開始から '+signed(last[1].weight-first[1].weight)+'kg':''}</p></article>`;}).join('');
+ $('comparison-people').innerHTML=profiles.map((p,i)=>{const entries=periodRecords(p.records,'all',today),last=entries.at(-1),first=entries[0];return `<article class="card comparison-person" style="--person-color:${['#236c58','#8560ae'][i%2]}"><h2>${escapeHTML(p.name)}</h2><div><strong>${last?last[1].weight.toFixed(2):'—'}<small> kg</small></strong><span>${last?fmt(last[0]):'未記録'}</span></div><p>目標 ${p.target.toFixed(2)}kg · ${entries.length}件の記録${last&&first?' · 開始から '+signed(last[1].weight-first[1].weight)+'kg':''}</p><button type="button" class="button-primary comparison-record" data-record-person="${escapeHTML(p.id)}">今日の体重を記録</button></article>`;}).join('');
 }
 function choosePerson(){
  const p=profiles.find(p=>p.id===activePerson);
@@ -195,13 +196,29 @@ async function refreshRoom(){try{applyRoom(await roomRequest());return true;}cat
 $('room-dialog').addEventListener('cancel',event=>event.preventDefault());
 $('join-form').addEventListener('submit',async event=>{event.preventDefault();try{applyRoom(await roomRequest('POST',{action:'join',key:$('room-key').value.trim()}));$('room-key').value='';$('room-dialog').close();loadForm(today);}catch(error){$('room-error').textContent=error.message;}});
 $('import-history').addEventListener('change',async event=>{try{const file=event.target.files[0];if(!file)return;if(file.size>200000)throw new Error('ファイルが大きすぎます。');const seed=JSON.parse(await file.text());const key=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');applyRoom(await roomRequest('POST',{action:'create',key,profiles:seed.profiles}));$('room-dialog').close();loadForm(today);showShare();}catch(error){$('room-error').textContent=error.message;}finally{event.target.value='';}});
-$('person-select').addEventListener('change',event=>{activePerson=event.target.value;demo=false;$('demo-banner').hidden=true;$('demo-button').textContent='デモを見る';choosePerson();inspectedDate=null;loadForm(today);setView(everyone()?'graph':view);renderAll();});
+function selectPersonForView(id,requestedView){
+ activePerson=id;demo=false;$('demo-banner').hidden=true;$('demo-button').textContent='デモを見る';choosePerson();$('person-select').value=activePerson;inspectedDate=null;loadForm(today);setView(everyone()?'graph':requestedView);renderAll();
+}
+$('person-select').addEventListener('change',event=>{const wasEveryone=everyone();selectPersonForView(event.target.value,wasEveryone?'home':view);});
+function openRecordPerson(key){
+ if(!profiles.length){if(!$('room-dialog').open)$('room-dialog').showModal();return;}
+ pendingRecordDate=key;$('record-person-date').textContent=fmt(key,{year:'numeric',month:'long',day:'numeric'})+'の記録';
+ $('record-person-choices').innerHTML=profiles.map(p=>`<button type="button" class="button-primary" data-record-person="${escapeHTML(p.id)}">${escapeHTML(p.name)}の体重を記録</button>`).join('');
+ if(!$('record-person-dialog').open)$('record-person-dialog').showModal();
+}
+function beginPersonRecord(id,key){
+ if(!profiles.some(p=>p.id===id))return;
+ if($('record-person-dialog').open)$('record-person-dialog').close();selectPersonForView(id,'home');focusRecord(key);
+}
+$('record-person-choices').addEventListener('click',event=>{const button=event.target.closest('[data-record-person]');if(button)beginPersonRecord(button.dataset.recordPerson,pendingRecordDate??today);});
+$('comparison-people').addEventListener('click',event=>{const button=event.target.closest('[data-record-person]');if(button)beginPersonRecord(button.dataset.recordPerson,today);});
+$('cancel-record-person').addEventListener('click',()=>$('record-person-dialog').close());
 function showShare(){if(!roomKey){$('room-dialog').showModal();return;}$('share-key').value=roomKey;$('share-dialog').showModal();}
 $('share-room').addEventListener('click',showShare);$('close-share').addEventListener('click',()=>$('share-dialog').close());$('copy-key').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(roomKey);toast('共有コードをコピーしました。');}catch{$('share-key').select();toast('共有コードを選択しました。コピーしてください。');}});
 $('leave-room').addEventListener('click',async()=>{try{await roomRequest('DELETE');location.reload();}catch(error){toast(error.message);}});
 $('refresh-room').addEventListener('click',refreshRoom);
 setInterval(()=>{if(document.visibilityState==='visible'&&profiles.length&&!demo)refreshRoom();},30000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&profiles.length)refreshRoom();});
-await refreshRoom();
+if(await refreshRoom())loadForm(today);
 
 new ResizeObserver(()=>{if(currentChart&&Math.abs(Math.max(300,$('chart-container').clientWidth)-chartWidth)>1)renderChart();}).observe($('chart-container'));

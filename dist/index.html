@@ -70,6 +70,7 @@
     <section class="card notes-card" id="notes-card" hidden><div class="card-title-row"><div><h2>わたしの記録ノート</h2><p class="section-subtitle">その日の数字と、ひとことを振り返ろう。</p></div><span id="notes-count" class="soft-tag"></span></div><div id="notes-list"></div></section>
     <footer class="page-footer"><span><svg><use href="#i-leaf"/></svg>数字だけじゃない、あなたの毎日を大切に。</span><span class="storage-footer"><svg><use href="#i-lock"/></svg>記録は非公開ルームに同期</span><button id="mobile-export-button"><svg><use href="#i-download"/></svg>CSVで保存</button></footer>
   </main>
+  <dialog id="record-person-dialog"><h2>誰の体重を記録しますか？</h2><p id="record-person-date"></p><div id="record-person-choices" class="record-person-choices"></div><button type="button" id="cancel-record-person" class="button-subtle">キャンセル</button></dialog>
   <dialog id="result-dialog"><button class="dialog-close icon-button" id="close-result" aria-label="閉じる"><svg><use href="#i-close"/></svg></button><div class="result-icon"><svg><use href="#i-spark"/></svg></div><span class="eyebrow">A LITTLE STEP, EVERY DAY</span><h2 id="result-title"></h2><p id="result-text"></p><div class="result-weight" id="result-weight"></div><button class="button-primary" id="result-done">この調子で、少しずつ</button></dialog>
   <dialog id="delete-dialog"><h2>この日の記録を削除しますか？</h2><p id="delete-description"></p><div class="dialog-actions"><button id="cancel-delete" class="button-subtle">キャンセル</button><button id="confirm-delete" class="button-danger">記録を削除</button></div></dialog>
   <div id="toast" class="toast" role="status" hidden></div>
