@@ -59,7 +59,7 @@ function renderCalendar() {
 }
 function renderChart() {
  chartWidth=Math.max(300,$('chart-container').clientWidth);$('weight-chart').setAttribute('viewBox',`0 0 ${chartWidth} 245`);
- const selected=everyone()?profiles:[{id:activePerson,name:demo?'デモ':profiles.find(p=>p.id===activePerson)?.name??'体重',records:data()}];
+ const selected=everyone()?profiles:[{id:activePerson,name:demo?'デモ':profiles.find(p=>p.id===activePerson)?.name??'体重',target:demo?null:profiles.find(p=>p.id===activePerson)?.target,records:data()}];
  currentChart=chartModel(selected,period,today,selectedMonth);
  const {series,dates,min,max,start,end}=currentChart;
  let svg='';
@@ -67,15 +67,18 @@ function renderChart() {
  const startTime=new Date(start+'T12:00:00').getTime(),endTime=new Date(end+'T12:00:00').getTime();
  for(let i=0;i<=4;i++){const key=dateKey(new Date(startTime+(endTime-startTime)*i/4));svg+=`<text x="${52+chartSpan()*i/4}" y="235" fill="#70816a" text-anchor="middle" font-size="13" stroke="none">${Number(key.slice(5,7))}/${Number(key.slice(8))}</text>`;}
  for(const line of series){
+  if(line.target!==null){const y=chartY(line.target);svg+=`<g class="goal-reference" data-person="${escapeHTML(line.id)}" aria-label="${escapeHTML(line.name)}の目標 ${line.target.toFixed(2)}kg"><line class="goal-line" data-target="${line.target}" x1="52" y1="${y}" x2="${chartWidth-18}" y2="${y}" stroke="${line.color}" stroke-width="1.3" stroke-dasharray="2 5"/><text class="goal-label" x="${chartWidth-22}" y="${y-6}" fill="${line.color}" stroke="white" stroke-width="4" paint-order="stroke" text-anchor="end" font-size="12">${escapeHTML(line.name)} 目標 ${line.target.toFixed(2)}kg</text></g>`;}
+ }
+ for(const line of series){
   const path=line.entries.map(([key,r],i)=>`${i?'L':'M'}${chartX(key).toFixed(2)},${chartY(r.weight).toFixed(2)}`).join(' ');
-  if(line.entries.length>1)svg+=`<path class="weight-series" data-person="${escapeHTML(line.id)}" d="${path}" stroke="${line.color}" stroke-width="2.8" fill="none" ${line.dashed?'stroke-dasharray="7 4"':''}/>`;
-  for(const [key,r] of line.entries)svg+=`<circle class="chart-point" data-date="${key}" cx="${chartX(key)}" cy="${chartY(r.weight)}" r="3.5" fill="white" stroke="${line.color}" stroke-width="1.8"><title>${escapeHTML(line.name)} · ${fmt(key)} · ${r.weight.toFixed(2)}kg</title></circle>`;
+  if(line.entries.length>1)svg+=`<path class="weight-series" data-person="${escapeHTML(line.id)}" d="${path}" stroke="${line.color}" stroke-width="2.4" fill="none" ${line.dashed?'stroke-dasharray="7 4"':''}/>`;
+  for(const [key,r] of line.entries)svg+=`<circle class="chart-point" data-date="${key}" cx="${chartX(key)}" cy="${chartY(r.weight)}" r="1.4" fill="white" stroke="${line.color}" stroke-width="1"><title>${escapeHTML(line.name)} · ${fmt(key)} · ${r.weight.toFixed(2)}kg</title></circle>`;
  }
  svg+='<g id="chart-cursor" pointer-events="none"><line id="chart-cursor-line" y1="12" y2="211" stroke="#6f806d" stroke-dasharray="4 4"/>';
- for(const line of series)svg+=`<circle id="cursor-${escapeHTML(line.id)}" r="6" fill="${line.color}" stroke="white" stroke-width="2"/>`;
+ for(const line of series)svg+=`<circle id="cursor-${escapeHTML(line.id)}" r="2.8" fill="${line.color}" stroke="white" stroke-width="1.2"/>`;
  svg+='</g>';
  $('weight-chart').innerHTML=svg;$('chart-empty').hidden=dates.length>0;
- $('weight-chart').setAttribute('aria-label',dates.length?`${series.map(line=>`${line.name} ${line.entries.length}件`).join('、')}の体重グラフ。グラフを横になぞるか、左右キーで日付ごとの体重を確認できます。`:'体重の推移グラフ。まだ記録がありません。');
+ $('weight-chart').setAttribute('aria-label',dates.length?`${series.map(line=>`${line.name} ${line.entries.length}件${line.target===null?'':`、目標 ${line.target.toFixed(2)}kg`}`).join('、')}の体重グラフ。グラフを横になぞるか、左右キーで日付ごとの体重を確認できます。`:'体重の推移グラフ。まだ記録がありません。');
  $('chart-inspection').hidden=!dates.length;
  $('month-toolbar').hidden=period!=='month';$('chart-month').max=today.slice(0,7);$('chart-month').value=selectedMonth;$('next-chart-month').disabled=selectedMonth>=today.slice(0,7);
  $('chart-period-label').textContent=period==='month'?`${selectedMonth.slice(0,4)}年${Number(selectedMonth.slice(5))}月の記録`:`${fmt(start)}〜${fmt(end)}`;
@@ -84,7 +87,7 @@ function renderChart() {
  const entries=series[0]?.entries??[],values=entries.map(([,r])=>r.weight);
  $('period-average').innerHTML=`${entries.length?(values.reduce((a,b)=>a+b,0)/entries.length).toFixed(2):'—'}<small> kg</small>`;
  $('period-change').innerHTML=`${entries.length>=2?signed(values.at(-1)-values[0]):'—'}<small> kg</small>`;
- $('chart-legend').innerHTML=series.map(line=>`<span><i style="background:${line.color}"></i>${escapeHTML(line.name)}</span>`).join('');
+ $('chart-legend').innerHTML=series.map(line=>`<span><i style="background:${line.color}"></i>${escapeHTML(line.name)}${line.target===null?'':`（目標 ${line.target.toFixed(2)}kg）`}</span>`).join('');
  $('chart-tooltip').hidden=true;
  if(dates.length)inspectDate(dates.includes(inspectedDate)?inspectedDate:dates.at(-1));else $('chart-cursor').setAttribute('visibility','hidden');
  document.querySelectorAll('[data-period]').forEach(button=>{button.classList.toggle('selected',button.dataset.period===period);button.setAttribute('aria-pressed',button.dataset.period===period);});

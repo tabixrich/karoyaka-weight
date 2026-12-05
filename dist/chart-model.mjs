@@ -13,9 +13,9 @@ export function shiftMonth(month,amount){
 export function chartModel(profiles,period,today,month=today.slice(0,7)){
  const colors=['#236c58','#8560ae'];
  const bounds=period==='month'?monthBounds(month):null;
- const series=profiles.map((p,i)=>({id:p.id,name:p.name,color:colors[i%colors.length],dashed:i%2===1,entries:periodRecords(p.records,bounds?'all':period,today).filter(([date])=>!bounds||(date>=bounds.start&&date<=bounds.end))}));
+ const series=profiles.map((p,i)=>({id:p.id,name:p.name,target:Number.isFinite(p.target)&&p.target>=1&&p.target<=500?p.target:null,color:colors[(p.id==='1'?1:p.id==='0'?0:i)%colors.length],dashed:p.id==='1'||(p.id!=='0'&&i%2===1),entries:periodRecords(p.records,bounds?'all':period,today).filter(([date])=>!bounds||(date>=bounds.start&&date<=bounds.end))}));
  const dates=[...new Set(series.flatMap(s=>s.entries.map(([date])=>date)))].sort();
- const weights=series.flatMap(s=>s.entries.map(([,r])=>r.weight));
+ const weights=series.flatMap(s=>[...s.entries.map(([,r])=>r.weight),...(s.target===null?[]:[s.target])]);
  const minimum=weights.length?Math.min(...weights):60,maximum=weights.length?Math.max(...weights):65;
  const padding=Math.max((maximum-minimum)*.15,.3);
  const start=bounds?.start??(period==='all'?(dates[0]??shiftDay(today,-29)):shiftDay(today,-(Number(period)-1)));
