@@ -1,9 +1,14 @@
+import {chartModel,nearestChartDate,chartValuesAt} from './chart-model.mjs';
 import {dateKey,shiftDay,deltaFor,feedback,validateEntry,cleanRecords,makeDemo,periodRecords,csvFor} from './core.mjs';
 const $ = id => document.getElementById(id);
 const STORAGE_KEY = 'karoyaka-weight-v1';
 let today = dateKey(), records = {}, demo = false, demoRecords = {}, view = 'home', period = '30', month = new Date(`${today.slice(0,7)}-01T12:00:00`), selectedReasons = [], pendingDelete = null, toastTimer;
 let storageWarning = ''; let profiles=[], activePerson='0', roomKey='', formBase=null;
 const data = () => demo?demoRecords:records;
+const everyone = () => activePerson==='all'&&!demo;
+let currentChart=null, inspectedDate=null;
+const chartX = key => 52+(new Date(key+'T12:00:00')-new Date(currentChart.start+'T12:00:00'))/Math.max(86400000,new Date(currentChart.end+'T12:00:00')-new Date(currentChart.start+'T12:00:00'))*630;
+const chartY = weight => 20+(currentChart.max-weight)/(currentChart.max-currentChart.min)*185;
 const fmt = (key,options={month:'long',day:'numeric'}) => new Date(`${key}T12:00:00`).toLocaleDateString('ja-JP',options);
 const signed = num => (num>0?'+':'')+num.toFixed(2);
 const escapeHTML = value => String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -12,6 +17,7 @@ function toast(message) { clearTimeout(toastTimer); $('toast').textContent=messa
 async function persist(next) {
  if(demo){demoRecords=next;return true;}
  if(!profiles.length){toast('共有ルームに参加してください。');return false;}
+ if(everyone()){toast('記録する人を選んでください。');return false;}
  const keys=[...new Set([...Object.keys(records),...Object.keys(next)])];
  const changes=keys.filter(key=>JSON.stringify(records[key])!==JSON.stringify(next[key])).map(date=>({profileId:activePerson,date,entry:next[date]??null,expected:date===$('record-date').value?formBase:records[date]??null}));
  if(!changes.length)return true;
@@ -51,40 +57,57 @@ function renderCalendar() {
   $('calendar-grid').innerHTML=html;
 }
 function renderChart() {
-  const entries=periodRecords(data(),period,today);
-  const width=700,height=245,left=45,right=13,top=20,bottom=34,w=width-left-right,h=height-top-bottom;
-  const values=entries.map(([,r])=>r.weight);const minimum=values.length?Math.min(...values):60,maximum=values.length?Math.max(...values):65;
-  const padding=Math.max((maximum-minimum)*.2,.3),min=Math.floor((minimum-padding)*10)/10,max=Math.ceil((maximum+padding)*10)/10;
-  const end=new Date(`${today}T12:00:00`).getTime();
-  const startKey=period==='all'?(entries[0]?.[0]??shiftDay(today,-29)):shiftDay(today,-(Number(period)-1));
-  const start=new Date(`${startKey}T12:00:00`).getTime(),span=Math.max(end-start,86400000);
-  const x=key=>left+((new Date(`${key}T12:00:00`).getTime()-start)/span)*w;
-  const y=value=>top+(max-value)/(max-min)*h;
-  let svg='<defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#91b28c" stop-opacity=".22"/><stop offset="100%" stop-color="#91b28c" stop-opacity=".015"/></linearGradient></defs>';
-  for(let i=0;i<=4;i++){const yy=top+h*i/4;svg+=`<line x1="${left}" y1="${yy}" x2="${width-right}" y2="${yy}" stroke="#e7ece1" stroke-width="1" stroke-dasharray="3 5"/><text x="${left-12}" y="${yy+4}" fill="#a6b09a" text-anchor="end" font-size="12" stroke="none" font-family="sans-serif">${(max-(max-min)*i/4).toFixed(2)}</text>`;}
-  for(let i=0;i<=4;i++){const position=left+w*i/4;const key=dateKey(new Date(start+(end-start)*i/4));svg+=`<text x="${position}" y="${height-9}" fill="#a6b09a" text-anchor="middle" font-size="12" stroke="none" font-family="sans-serif">${Number(key.slice(5,7))}/${Number(key.slice(8))}</text>`;}
-  if(entries.length){const coordinates=entries.map(([key,r])=>[x(key),y(r.weight)]);const path=coordinates.map(([xx,yy],i)=>`${i?'L':'M'}${xx.toFixed(2)},${yy.toFixed(2)}`).join(' ');if(entries.length>1)svg+=`<path d="${path} L${coordinates.at(-1)[0]},${top+h} L${coordinates[0][0]},${top+h} Z" fill="url(#chart-fill)" stroke="none"/><path d="${path}" fill="none" stroke="#7a9e70" stroke-width="2.5" stroke-linejoin="round"/>`;
-    entries.forEach(([key,r],i)=>{const [xx,yy]=coordinates[i];svg+=`<g class="chart-point" data-date="${key}" tabindex="0" role="img" aria-label="${fmt(key)}、${r.weight.toFixed(2)}kg"><circle cx="${xx}" cy="${yy}" r="11" fill="transparent" stroke="none"/><circle cx="${xx}" cy="${yy}" r="${i===entries.length-1?4.5:3}" fill="${i===entries.length-1?'#5b854e':'#fff'}" stroke="#7a9e70" stroke-width="1.7"/><title>${fmt(key)} ${r.weight.toFixed(2)}kg</title></g>`;});
-  }
-  $('weight-chart').innerHTML=svg;$('chart-empty').hidden=entries.length>0;
-  $('weight-chart').setAttribute('aria-label',entries.length?`体重の推移。${fmt(entries[0][0])}から${fmt(entries.at(-1)[0])}まで${entries.length}件、${minimum.toFixed(2)}〜${maximum.toFixed(2)}kg。`:'体重の推移グラフ。まだ記録がありません。');
-  $('period-average').innerHTML=`${entries.length?(values.reduce((a,b)=>a+b,0)/entries.length).toFixed(2):'—'}<small> kg</small>`;
-  $('period-change').innerHTML=`${entries.length>=2?signed(values.at(-1)-values[0]):'—'}<small> kg</small>`;
-  $('chart-tooltip').hidden=true;
-  document.querySelectorAll('[data-period]').forEach(button=>{button.classList.toggle('selected',button.dataset.period===period);button.setAttribute('aria-pressed',button.dataset.period===period);});
+ const selected=everyone()?profiles:[{id:activePerson,name:demo?'デモ':profiles.find(p=>p.id===activePerson)?.name??'体重',records:data()}];
+ currentChart=chartModel(selected,period,today);
+ const {series,dates,min,max,start,end}=currentChart;
+ let svg='';
+ for(let i=0;i<=4;i++){const yy=20+185*i/4;svg+=`<line x1="52" y1="${yy}" x2="682" y2="${yy}" stroke="#e0e8dc" stroke-dasharray="3 5"/><text x="42" y="${yy+5}" fill="#70816a" text-anchor="end" font-size="15" stroke="none">${(max-(max-min)*i/4).toFixed(1)}</text>`;}
+ const startTime=new Date(start+'T12:00:00').getTime(),endTime=new Date(end+'T12:00:00').getTime();
+ for(let i=0;i<=4;i++){const key=dateKey(new Date(startTime+(endTime-startTime)*i/4));svg+=`<text x="${52+630*i/4}" y="235" fill="#70816a" text-anchor="middle" font-size="15" stroke="none">${Number(key.slice(5,7))}/${Number(key.slice(8))}</text>`;}
+ for(const line of series){
+  const path=line.entries.map(([key,r],i)=>`${i?'L':'M'}${chartX(key).toFixed(2)},${chartY(r.weight).toFixed(2)}`).join(' ');
+  if(line.entries.length>1)svg+=`<path class="weight-series" data-person="${escapeHTML(line.id)}" d="${path}" stroke="${line.color}" stroke-width="2.8" fill="none" ${line.dashed?'stroke-dasharray="7 4"':''}/>`;
+  for(const [key,r] of line.entries)svg+=`<circle class="chart-point" data-date="${key}" cx="${chartX(key)}" cy="${chartY(r.weight)}" r="3.5" fill="white" stroke="${line.color}" stroke-width="1.8"><title>${escapeHTML(line.name)} · ${fmt(key)} · ${r.weight.toFixed(2)}kg</title></circle>`;
+ }
+ svg+='<g id="chart-cursor" pointer-events="none"><line id="chart-cursor-line" y1="12" y2="211" stroke="#6f806d" stroke-dasharray="4 4"/>';
+ for(const line of series)svg+=`<circle id="cursor-${escapeHTML(line.id)}" r="6" fill="${line.color}" stroke="white" stroke-width="2"/>`;
+ svg+='</g>';
+ $('weight-chart').innerHTML=svg;$('chart-empty').hidden=dates.length>0;
+ $('weight-chart').setAttribute('aria-label',dates.length?`${series.map(line=>`${line.name} ${line.entries.length}件`).join('、')}の体重グラフ。下のスライダーで日付ごとの体重を確認できます。`:'体重の推移グラフ。まだ記録がありません。');
+ $('chart-scrubber').disabled=!dates.length;$('chart-scrubber').max=Math.max(0,dates.length-1);$('chart-inspection').hidden=!dates.length;
+ $('chart-statistics').hidden=everyone();
+ const entries=series[0]?.entries??[],values=entries.map(([,r])=>r.weight);
+ $('period-average').innerHTML=`${entries.length?(values.reduce((a,b)=>a+b,0)/entries.length).toFixed(2):'—'}<small> kg</small>`;
+ $('period-change').innerHTML=`${entries.length>=2?signed(values.at(-1)-values[0]):'—'}<small> kg</small>`;
+ $('chart-legend').innerHTML=series.map(line=>`<span><i style="background:${line.color}"></i>${escapeHTML(line.name)}</span>`).join('');
+ $('chart-tooltip').hidden=true;
+ if(dates.length)inspectDate(dates.includes(inspectedDate)?inspectedDate:dates.at(-1));else $('chart-cursor').setAttribute('visibility','hidden');
+ document.querySelectorAll('[data-period]').forEach(button=>{button.classList.toggle('selected',button.dataset.period===period);button.setAttribute('aria-pressed',button.dataset.period===period);});
+}
+function inspectDate(key){
+ if(!currentChart?.dates.includes(key))return;
+ inspectedDate=key;$('chart-cursor').removeAttribute('visibility');
+ const x=chartX(key);$('chart-cursor-line').setAttribute('x1',x);$('chart-cursor-line').setAttribute('x2',x);
+ const rows=chartValuesAt(currentChart,key);
+ $('inspection-date').textContent=fmt(key,{year:'numeric',month:'long',day:'numeric',weekday:'short'});
+ $('inspection-values').innerHTML=rows.map(r=>`<span><i style="background:${r.color}"></i>${escapeHTML(r.name)} <strong>${r.weight===null?'未記録':r.weight.toFixed(2)+' kg'}</strong></span>`).join('');
+ for(const row of rows){const marker=$('cursor-'+row.id);marker.setAttribute('cx',x);if(row.weight===null)marker.setAttribute('visibility','hidden');else{marker.removeAttribute('visibility');marker.setAttribute('cy',chartY(row.weight));}}
+ $('chart-scrubber').value=currentChart.dates.indexOf(key);
+ $('chart-scrubber').setAttribute('aria-valuetext',`${fmt(key)}、${rows.map(r=>`${r.name} ${r.weight===null?'未記録':r.weight.toFixed(2)+'kg'}`).join('、')}`);
 }
 function renderNotes() {
   const entries=Object.entries(data()).filter(([key])=>key<=today).sort(([a],[b])=>b.localeCompare(a));
   $('notes-count').textContent=`${entries.length}件の記録`;
   $('notes-list').innerHTML=entries.length?entries.map(([key,r])=>{const delta=deltaFor(data(),key);const memo=[r.reasons.join('・'),r.memo].filter(Boolean).join('\n');return `<article class="note-row"><div class="note-date">${fmt(key)}<small>${key.slice(0,4)}年 · ${fmt(key,{weekday:'long'})}</small></div><div class="note-weight">${r.weight.toFixed(2)}<small>kg</small><span class="note-diff ${delta<0?'decrease':delta>0?'increase':''}">${delta===null?'前日の記録なし':`前日比 ${signed(delta)}kg`}</span></div><div class="note-comment ${memo?'':'empty'}">${memo?escapeHTML(memo):'ひとことメモはありません'}</div><div class="note-actions"><button class="icon-button" data-edit="${key}" aria-label="${fmt(key)}の記録を編集">${icon('edit')}</button><button class="icon-button" data-delete="${key}" aria-label="${fmt(key)}の記録を削除">${icon('trash')}</button></div></article>`;}).join(''):'<div class="notes-empty">あなたの記録を、ひとつずつ。<p>ホームから体重を記録すると、ここに表示されます。</p><button class="button-primary" id="empty-record-button">最初の体重を記録</button></div>';
 }
-function renderAll(){renderSummary();renderCalendar();renderChart();renderNotes();}
+function renderAll(){renderSummary();renderCalendar();renderChart();renderNotes();renderComparison();}
 function setView(next) {
+  if(everyone())next='graph';
   view=next;document.querySelector('main').classList.toggle('single-view',view!=='home');
   $('home-content').hidden=view!=='home';$('visual-content').hidden=view==='notes';$('chart-card').hidden=!['home','graph'].includes(view);$('calendar-card').hidden=!['home','calendar'].includes(view);$('notes-card').hidden=view!=='notes';
   document.querySelectorAll('[data-view]').forEach(button=>{button.classList.toggle('active',button.dataset.view===view);if(button.dataset.view===view)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});
   const titles={home:['今日のわたしを、記録しよう。','数字の変化も、日々の気づきも。あなたのペースで、少しずつ。'],graph:['小さな変化を、見つめよう。','日々の記録をグラフに。少し長い目で、自分のペースを見つけよう。'],calendar:['積み重ねた日々を、ひと目で。','日付を選ぶと、その日の体重とメモを記録・編集できます。'],notes:['日々の気づきを、振り返ろう。','体重と一緒に残したひとことも、あなたの大切な記録。']};
-  $('page-title').textContent=titles[view][0];$('page-description').textContent=titles[view][1];
+  $('page-title').textContent=everyone()?'2人の変化を、一緒に見よう。':titles[view][0];$('page-description').textContent=everyone()?'グラフを指でなぞると、その日の2人の体重が見られます。':titles[view][1];renderComparison();
 }
 function loadForm(key) {
   $('record-date').value=key;formBase=structuredClone(data()[key]??null);
@@ -102,7 +125,7 @@ function updateComparison() {
   $('comparison-hint').hidden=delta===null||!val;$('comparison-hint').classList.toggle('positive',delta!==null&&delta<=0);
   $('comparison-hint').textContent=delta===null?'':delta<0?`前日より${Math.abs(delta).toFixed(2)}kg減っています。コツコツ記録、いいですね！`:delta>0?`前日より${delta.toFixed(2)}kg増えています。気づきを残してみましょう。`:'前日と同じ体重です。今日も記録を続けよう。';
 }
-function focusRecord(key=today) {setView('home');loadForm(key);$('record-card').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});$('weight-input').focus({preventScroll:true});}
+function focusRecord(key=today) {if(everyone()){toast('体重を記録・編集する人を選んでください。');$('person-select').focus();return;}setView('home');loadForm(key);$('record-card').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});$('weight-input').focus({preventScroll:true});}
 $('record-form').addEventListener('submit',async event=>{
   event.preventDefault();refreshToday();
   const entry={date:$('record-date').value,weight:Number($('weight-input').value),memo:$('memo-input').value.trim(),reasons:[...selectedReasons]};
@@ -122,8 +145,15 @@ $('jump-record').addEventListener('click',()=>focusRecord());
 $('calendar-grid').addEventListener('click',event=>{const button=event.target.closest('[data-date]');if(button)focusRecord(button.dataset.date);});
 $('previous-month').addEventListener('click',()=>{month.setMonth(month.getMonth()-1);renderCalendar();});$('next-month').addEventListener('click',()=>{month.setMonth(month.getMonth()+1);renderCalendar();});$('calendar-today').addEventListener('click',()=>{month=new Date(`${today.slice(0,7)}-01T12:00:00`);renderCalendar();});
 document.querySelectorAll('[data-period]').forEach(button=>button.addEventListener('click',()=>{period=button.dataset.period;renderChart();}));
-function chartTooltip(event) {const point=event.target.closest('.chart-point');if(!point)return;const key=point.dataset.date,r=data()[key],circle=point.querySelector('circle'),svgRect=$('weight-chart').getBoundingClientRect(),box=$('chart-container').getBoundingClientRect(),matrix=circle.getScreenCTM();if(!matrix)return;const position=new DOMPoint(Number(circle.getAttribute('cx')),Number(circle.getAttribute('cy'))).matrixTransform(matrix);$('chart-tooltip').textContent=`${fmt(key)} · ${r.weight.toFixed(2)}kg`;$('chart-tooltip').style.left=`${Math.max(65,Math.min(svgRect.width-65,position.x-box.left))}px`;$('chart-tooltip').style.top=`${position.y-box.top-12}px`;$('chart-tooltip').hidden=false;}
-$('weight-chart').addEventListener('pointerover',chartTooltip);$('weight-chart').addEventListener('focusin',chartTooltip);$('weight-chart').addEventListener('pointerleave',()=>$('chart-tooltip').hidden=true);$('weight-chart').addEventListener('focusout',()=>$('chart-tooltip').hidden=true);
+function inspectPointer(event){
+ if(!currentChart?.dates.length)return;
+ const svg=$('weight-chart'),matrix=svg.getScreenCTM();if(!matrix)return;
+ const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+ inspectDate(nearestChartDate(currentChart,(point.x-52)/630));
+}
+$('weight-chart').addEventListener('pointerdown',event=>{inspectPointer(event);$('weight-chart').setPointerCapture(event.pointerId);});
+$('weight-chart').addEventListener('pointermove',event=>{if(event.pointerType==='mouse'||event.buttons||$('weight-chart').hasPointerCapture(event.pointerId))inspectPointer(event);});
+$('chart-scrubber').addEventListener('input',event=>{const date=currentChart?.dates[Number(event.target.value)];if(date)inspectDate(date);});
 $('notes-list').addEventListener('click',event=>{const edit=event.target.closest('[data-edit]'),del=event.target.closest('[data-delete]');if(edit)focusRecord(edit.dataset.edit);if(del){pendingDelete=del.dataset.delete;$('delete-description').textContent=`${fmt(pendingDelete,{year:'numeric',month:'long',day:'numeric'})}の体重とメモを削除します。`;$('delete-dialog').showModal();}if(event.target.closest('#empty-record-button'))focusRecord();});
 $('cancel-delete').addEventListener('click',()=>$('delete-dialog').close());$('confirm-delete').addEventListener('click',async()=>{const next={...data()};delete next[pendingDelete];if(await persist(next)){renderAll();if($('record-date').value===pendingDelete)loadForm(pendingDelete);$('delete-dialog').close();toast('記録を削除しました。');}});
 for(const id of ['close-result','result-done'])$(id).addEventListener('click',()=>$('result-dialog').close());
@@ -139,12 +169,24 @@ refreshToday();loadForm(today);renderAll();
 if(storageWarning)toast(storageWarning);
 
 async function roomRequest(method='GET',body){const response=await fetch('/api/room',{method,credentials:'same-origin',cache:'no-store',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const result=await response.json();if(!response.ok)throw Object.assign(new Error(result.error||'同期できませんでした。'),{status:response.status});return result;}
-function applyRoom(result){$('person-select').disabled=false;profiles=result.profiles;roomKey=result.key;const person=profiles.find(p=>p.id===activePerson)??profiles[0];activePerson=person.id;records=person.records;$('person-select').innerHTML=profiles.map(p=>`<option value="${p.id}">${escapeHTML(p.name)}</option>`).join('');$('person-select').value=activePerson;$('goal-label').textContent=`目標 ${person.target.toFixed(2)}kg`;$('sync-state').textContent='同期済み · '+new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});renderAll();}
+function renderComparison(){
+ const all=everyone();$('comparison-people').hidden=!all;
+ $('demo-button').disabled=all;$('export-button').disabled=all||demo;$('mobile-export-button').disabled=all||demo;
+ $('jump-record').setAttribute('aria-label',all?'記録する人を選ぶ':'体重を記録');
+ if(!all)return;
+ $('comparison-people').innerHTML=profiles.map((p,i)=>{const entries=periodRecords(p.records,'all',today),last=entries.at(-1),first=entries[0];return `<article class="card comparison-person" style="--person-color:${['#236c58','#8560ae'][i%2]}"><h2>${escapeHTML(p.name)}</h2><div><strong>${last?last[1].weight.toFixed(2):'—'}<small> kg</small></strong><span>${last?fmt(last[0]):'未記録'}</span></div><p>目標 ${p.target.toFixed(2)}kg · ${entries.length}件の記録${last&&first?' · 開始から '+signed(last[1].weight-first[1].weight)+'kg':''}</p></article>`;}).join('');
+}
+function choosePerson(){
+ const p=profiles.find(p=>p.id===activePerson);
+ records=p?.records??{};
+ $('goal-label').textContent=p?`目標 ${p.target.toFixed(2)}kg`:'2人の体重を比較';
+}
+function applyRoom(result){$('person-select').disabled=false;profiles=result.profiles;roomKey=result.key;if(activePerson!=='all'&&!profiles.some(p=>p.id===activePerson))activePerson=profiles[0].id;choosePerson();$('person-select').innerHTML='<option value="all">全員</option>'+profiles.map(p=>`<option value="${p.id}">${escapeHTML(p.name)}</option>`).join('');$('person-select').value=activePerson;$('sync-state').textContent='同期済み · '+new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});renderAll();}
 async function refreshRoom(){try{applyRoom(await roomRequest());return true;}catch(error){$('sync-state').textContent=error.status===401?'共有ルームに未参加':'同期できません · 再試行';if(error.status===401)$('room-dialog').showModal();return false;}}
 $('room-dialog').addEventListener('cancel',event=>event.preventDefault());
 $('join-form').addEventListener('submit',async event=>{event.preventDefault();try{applyRoom(await roomRequest('POST',{action:'join',key:$('room-key').value.trim()}));$('room-key').value='';$('room-dialog').close();loadForm(today);}catch(error){$('room-error').textContent=error.message;}});
 $('import-history').addEventListener('change',async event=>{try{const file=event.target.files[0];if(!file)return;if(file.size>200000)throw new Error('ファイルが大きすぎます。');const seed=JSON.parse(await file.text());const key=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');applyRoom(await roomRequest('POST',{action:'create',key,profiles:seed.profiles}));$('room-dialog').close();loadForm(today);showShare();}catch(error){$('room-error').textContent=error.message;}finally{event.target.value='';}});
-$('person-select').addEventListener('change',event=>{activePerson=event.target.value;demo=false;$('demo-banner').hidden=true;$('demo-button').textContent='デモを見る';$('export-button').disabled=false;$('mobile-export-button').disabled=false;records=profiles.find(p=>p.id===activePerson).records;$('goal-label').textContent=`目標 ${profiles.find(p=>p.id===activePerson).target.toFixed(2)}kg`;loadForm(today);renderAll();});
+$('person-select').addEventListener('change',event=>{activePerson=event.target.value;demo=false;$('demo-banner').hidden=true;$('demo-button').textContent='デモを見る';choosePerson();inspectedDate=null;loadForm(today);setView(everyone()?'graph':view);renderAll();});
 function showShare(){if(!roomKey){$('room-dialog').showModal();return;}$('share-key').value=roomKey;$('share-dialog').showModal();}
 $('share-room').addEventListener('click',showShare);$('close-share').addEventListener('click',()=>$('share-dialog').close());$('copy-key').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(roomKey);toast('共有コードをコピーしました。');}catch{$('share-key').select();toast('共有コードを選択しました。コピーしてください。');}});
 $('leave-room').addEventListener('click',async()=>{try{await roomRequest('DELETE');location.reload();}catch(error){toast(error.message);}});
